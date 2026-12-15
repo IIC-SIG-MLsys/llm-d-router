@@ -378,3 +378,45 @@ func TestRoutingRejectsNonpositiveTimeoutAndNegativeCacheTTL(t *testing.T) {
 		require.Error(t, err)
 	}
 }
+
+type singleBatchClient struct {
+	controlv1.CacheServerControllerClient
+	cancel context.CancelFunc
+}
+
+func (c *singleBatchClient) LookupVLLMRouting(_ context.Context, req *controlv1.LookupRoutingRequest, _ ...grpc.CallOption) (*controlv1.LookupRoutingResponse, error) {
+	defer c.cancel()
+	resp := &controlv1.LookupRoutingResponse{Header: &controlv1.ResponseHeader{Status: controlv1.Status_STATUS_OK}}
+	for _, candidate := range req.Candidates {
+		resp.Matches = append(resp.Matches, &controlv1.RoutingMatch{InstanceId: candidate.InstanceId})
+	}
+	return resp, nil
+}
+
+func TestRoutingRotatesFirstBatchUnderCancellation(t *testing.T) {
+	stub := &singleBatchClient{}
+	p := &Producer{client: &Client{stub: stub}, lookupTimeout: time.Second, lookupTTL: time.Minute}
+	req := &controlv1.LookupRoutingRequest{}
+	var want []string
+	for i := range 2*routingBatchSize + 1 {
+		id := fmt.Sprint(i)
+		want = append(want, id)
+		req.Candidates = append(req.Candidates, &controlv1.RoutingCandidate{InstanceId: id})
+	}
+	var got []string
+	for range 3 {
+		ctx, cancel := context.WithCancel(t.Context())
+		stub.cancel = cancel
+		matches, err := p.lookupRoutingCached(ctx, req)
+		cancel()
+		require.ErrorIs(t, err, context.Canceled)
+		require.LessOrEqual(t, len(matches), routingBatchSize)
+		for _, match := range matches {
+			got = append(got, match.InstanceId)
+		}
+	}
+	require.Equal(t, want, got)
+	for i, candidate := range req.Candidates {
+		require.Equal(t, want[i], candidate.InstanceId)
+	}
+}
