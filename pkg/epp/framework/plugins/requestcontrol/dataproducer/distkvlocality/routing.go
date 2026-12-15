@@ -265,10 +265,17 @@ func (p *Producer) lookupRouting(ctx context.Context, req *controlv1.LookupRouti
 	defer cancel()
 	var matches []*controlv1.RoutingMatch
 	var lookupErr error
-	for start := 0; start < len(req.Candidates); start += routingBatchSize {
+	batches := (len(req.Candidates) + routingBatchSize - 1) / routingBatchSize
+	first := 0
+	// Rotate only on cache misses. A shared deadline can cut off later batches.
+	if batches > 1 {
+		first = int((p.routingRound.Add(1) - 1) % uint64(batches))
+	}
+	for i := range batches {
 		if err := ctx.Err(); err != nil {
 			return matches, errors.Join(lookupErr, err)
 		}
+		start := ((first + i) % batches) * routingBatchSize
 		batch := &controlv1.LookupRoutingRequest{Model: req.Model, TokenIds: req.TokenIds, Pools: req.Pools, Candidates: req.Candidates[start:min(start+routingBatchSize, len(req.Candidates))]}
 		observed, err := p.client.lookupRouting(ctx, batch, p.lookupTimeout, p.routingMode != "sglang")
 		matches = append(matches, observed...)

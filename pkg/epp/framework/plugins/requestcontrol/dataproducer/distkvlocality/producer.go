@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/llm-d/llm-d-router/pkg/epp/framework/interface/plugin"
@@ -85,6 +86,7 @@ type Producer struct {
 	client        *Client
 	pools         []PoolConfig
 	lookupTimeout time.Duration
+	routingRound  atomic.Uint64
 
 	mu                   sync.Mutex
 	lookupTTL            time.Duration
